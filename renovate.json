@@ -1,0 +1,20 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "schedule": ["on the first day of the month"],
+  "minimumReleaseAge": "1 day",
+  "packageRules": [
+    {
+      "matchFileNames": ["action.yml"],
+      "semanticCommitType": "feat"
+    },
+    {
+      "matchPackageNames": ["@marcalexiei/oxlint-config", "oxlint", "oxlint-tsgolint"],
+      "groupName": "oxlint"
+    },
+    {
+      "matchPackageNames": ["@marcalexiei/oxfmt-config", "oxfmt"],
+      "groupName": "oxfmt"
+    }
+  ]
+}
