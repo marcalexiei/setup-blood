@@ -1,0 +1,130 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  # A group per push: in a shared one, a stuck run cancels the pushes queued behind it.
+  group: '${{ github.workflow }}-${{ github.head_ref || github.run_id }}'
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  checks:
+    name: Code checks
+    timeout-minutes: 5
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read # required to check out the repository
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Dependencies
+        uses: marcalexiei/github-actions/setup-node-and-pnpm@0fd05072642e9e5a0048c3ea46a678481ef4d847 # v5.1.0
+
+      - name: Format
+        run: pnpm run format:check
+
+      - name: Lint
+        run: pnpm run lint:ci
+
+      - name: Lint shell scripts
+        run: pnpm run lint:shell
+
+      - name: Test
+        run: pnpm run test
+
+  setup-blood:
+    name: setup-blood on ${{ matrix.os }}
+    timeout-minutes: 10
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read # required to check out the repository
+    strategy:
+      matrix:
+        os: [ubuntu-26.04, ubuntu-26.04-arm, macos-26]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Pin Blood in a project
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir pinned
+          echo 'Package { toolchain: "0.0.19" }' > pinned/package.blood
+
+      - name: Setup Blood
+        id: setup
+        uses: $/
+        with:
+          working-directory: ${{ runner.temp }}/pinned
+
+      - name: Check the pinned version was installed
+        env:
+          VERSION: ${{ steps.setup.outputs.version }}
+        run: test "$VERSION" = 0.0.19
+
+      - name: Build and test a new project
+        working-directory: ${{ runner.temp }}
+        run: |
+          blood new hello
+          cd hello
+          blood test
+          blood run
+
+      - name: Pass a version that is not exact
+        id: latest
+        continue-on-error: true
+        uses: $/
+        with:
+          version: latest
+
+      - name: Check the version was rejected
+        env:
+          OUTCOME: ${{ steps.latest.outcome }}
+        run: test "$OUTCOME" = failure
+
+  github-actions-audit:
+    name: GitHub Actions audit
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read # required to check out the repository
+    steps:
+      - name: Audit GitHub Actions
+        uses: marcalexiei/github-actions/audit-github-actions@0fd05072642e9e5a0048c3ea46a678481ef4d847 # v5.1.0
+        with:
+          paths: .github action.yml
+
+  ci-ok:
+    name: CI OK
+    runs-on: ubuntu-26.04
+    timeout-minutes: 1
+    if: ${{ always() }}
+    needs:
+      - checks
+      - setup-blood
+      - github-actions-audit
+    permissions:
+      actions: read # required to list the run's jobs
+      contents: read # required to read the workflow file
+    steps:
+      - name: Check needed jobs
+        uses: marcalexiei/github-actions/check-needs@0fd05072642e9e5a0048c3ea46a678481ef4d847 # v5.1.0
+        with:
+          needs: ${{ toJSON(needs) }}

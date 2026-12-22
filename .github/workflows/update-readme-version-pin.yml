@@ -1,0 +1,95 @@
+name: Update README version pin
+run-name: Update README version pin to ${{ inputs.target || github.event.release.tag_name }}
+
+# The `main` ruleset requires CI, so it goes through a PR rather than a push.
+on:
+  release:
+    types:
+      - published
+  workflow_dispatch:
+    inputs:
+      target:
+        description: The release to pin, e.g. v0.1.0
+        required: true
+        type: string
+
+permissions: {}
+
+# Two releases racing could leave the README pinned to the older one.
+concurrency:
+  group: '${{ github.workflow }}'
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TAG: ${{ inputs.target || github.event.release.tag_name }}
+
+jobs:
+  update-readme-version-pin:
+    name: Update README version pin
+    environment:
+      name: release
+      deployment: false
+
+    # `prerelease` is null, so allowed, on a dispatch.
+    if: ${{ !github.event.release.prerelease }}
+
+    runs-on: ubuntu-26.04
+
+    timeout-minutes: 5
+
+    permissions:
+      contents: read # the app token, not GITHUB_TOKEN, does the writing
+
+    steps:
+      # GITHUB_TOKEN events start no workflows, and the ruleset needs CI to merge.
+      - name: Create release helper token
+        id: release-helper
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_HELPER_APP_ID }}
+          private-key: ${{ secrets.RELEASE_HELPER_PRIVATE_KEY }}
+          permission-contents: write # pushes the signed commit and enables auto-merge
+          permission-pull-requests: write # opens and labels the PR
+
+      # A release event would check out the tag.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Pin the examples
+        uses: marcalexiei/github-actions/pin-readme-version@0fd05072642e9e5a0048c3ea46a678481ef4d847 # v5.1.0
+        with:
+          tag: ${{ env.TAG }}
+          files: README.md
+
+      # `chore`, not `docs`: release-please would list it in the next changelog.
+      # jactionlint ignore=superfluous-actions
+      - name: Create Pull Request if the README changed
+        id: create_pr
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        with:
+          token: ${{ steps.release-helper.outputs.token }}
+          add-paths: README.md
+          commit-message: 'chore: pin the README examples to ${{ env.TAG }}'
+          sign-commits: true
+          # One branch, so a newer release updates the open PR instead of conflicting with it.
+          branch: update-readme-version-pin
+          delete-branch: true
+          title: 'chore: pin the README examples to ${{ env.TAG }}'
+          body: >-
+            The [update-readme-version-pin](${{ github.server_url }}/${{ github.repository }}/actions/workflows/update-readme-version-pin.yml)
+            workflow points the `uses:` lines in the README at the commit ${{ env.TAG }} was cut from.
+          labels: 'documentation'
+
+      - name: Enable auto-merge
+        if: ${{ steps.create_pr.outputs.pull-request-number }} # unset when nothing changed
+        run: gh pr merge --squash --auto "${PULL_REQUEST_NUMBER}"
+        env:
+          GH_TOKEN: ${{ steps.release-helper.outputs.token }}
+          PULL_REQUEST_NUMBER: ${{ steps.create_pr.outputs.pull-request-number }}

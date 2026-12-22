@@ -1,0 +1,33 @@
+name: Setup Blood
+description: 'Installs the Blood compiler, checked against the signed attestation of its GitHub release.'
+
+inputs:
+  version:
+    description: 'The exact Blood version, such as `0.0.19`. Defaults to the `toolchain` pin in `workspace.blood` or `package.blood`'
+  working-directory:
+    description: 'Where to find `workspace.blood` or `package.blood` when `version` is not set'
+    default: '.'
+  token:
+    description: 'Token `gh` reads the release attestation with'
+    default: ${{ github.token }}
+
+outputs:
+  version:
+    description: 'The installed Blood version'
+    value: ${{ steps.install.outputs.version }}
+  path:
+    description: 'The folder holding the `blood` executable, added to `PATH`'
+    value: ${{ steps.install.outputs.path }}
+
+runs:
+  using: composite
+
+  steps:
+    - name: Install Blood
+      id: install
+      shell: bash
+      env:
+        REQUESTED_VERSION: ${{ inputs.version }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: bash "${GITHUB_ACTION_PATH}/install.sh"
