@@ -54,7 +54,7 @@ jobs:
       contents: read # required to check out the repository
     strategy:
       matrix:
-        os: [ubuntu-26.04, ubuntu-26.04-arm, macos-26]
+        os: [ubuntu-26.04, ubuntu-26.04-arm, windows-2025]
 
     steps:
       - name: Checkout
@@ -66,7 +66,7 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           mkdir pinned
-          echo 'Package { toolchain: "0.0.19" }' > pinned/package.blood
+          echo 'Package { toolchain: "0.0.23" }' > pinned/package.blood
 
       - name: Setup Blood
         id: setup
@@ -77,7 +77,7 @@ jobs:
       - name: Check the pinned version was installed
         env:
           VERSION: ${{ steps.setup.outputs.version }}
-        run: test "$VERSION" = 0.0.19
+        run: test "$VERSION" = 0.0.23
 
       - name: Build and test a new project
         working-directory: ${{ runner.temp }}
