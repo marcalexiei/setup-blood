@@ -4,7 +4,7 @@ Installs the [Blood](https://github.com/anomalyco/blood) compiler, checked again
 
 ```yml
 - name: Setup Blood
-  uses: marcalexiei/setup-blood@main
+  uses: marcalexiei/setup-blood@0229111db551967f3f2b8223a743a87a2f0c00ce # v1.0.0
   with:
     version: 0.0.23 # defaults to the `toolchain` pin in workspace.blood or package.blood
 ```
