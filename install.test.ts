@@ -16,6 +16,7 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
+import { crc32 } from 'node:zlib';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'setup-blood-'));
 after(() => {
@@ -41,6 +42,12 @@ cp "$FAKE_ARCHIVE" "$out"
 writeFileSync(
   path.join(fakeBin, 'gh'),
   '#!/usr/bin/env bash\necho "$*" >> "$GH_CALLS"\nexit "${FAKE_GH_STATUS:-0}"\n',
+  { mode: 0o755 },
+);
+// Git Bash's path converter: only -w, for native programs, changes the path here.
+writeFileSync(
+  path.join(fakeBin, 'cygpath'),
+  '#!/usr/bin/env bash\n[ "$1" = -w ] && echo "win:$2" || echo "$2"\n',
   { mode: 0o755 },
 );
 
@@ -77,6 +84,58 @@ const absoluteArchive = pack('absolute', toolchain, ['.', outsideFile]);
 const emptyArchive = pack('empty', (root) => {
   writeFileSync(path.join(root, 'README.md'), 'no toolchain');
 });
+
+const hasPwsh = spawnSync('pwsh', ['-Version']).status === 0;
+const proof = 'share/blood/std-store/k2-std/0a1b/proofs/std.proof';
+const proofTime = new Date('2020-01-02T03:04:05.678Z');
+const windowsStore = {
+  'bin/blood.exe': '#!/usr/bin/env bash\necho "$BLOOD_TOOLCHAIN $*" >> "$BLOOD_CALLS"\n',
+  'share/blood/std-store/sysroot.k2': 'sysroot',
+  [proof]: 'proof',
+};
+
+/** The .NET ticks Blood's archive lists a proof's time as. */
+function ticks(time: Date): Buffer {
+  const bytes = Buffer.alloc(8);
+  bytes.writeBigInt64LE(BigInt(time.getTime()) * 10_000n + 621_355_968_000_000_000n);
+  return bytes;
+}
+
+/** Writes an uncompressed zip, whose entry names no zip tool would refuse. */
+function zip(name: string, entries: Record<string, string | Buffer>): string {
+  const files: Array<Buffer> = [];
+  const directory: Array<Buffer> = [];
+  let offset = 0;
+  for (const [entry, content] of Object.entries(entries)) {
+    const entryName = Buffer.from(entry);
+    const data = Buffer.from(content);
+    const shared = Buffer.alloc(26);
+    shared.writeUInt16LE(20, 0);
+    shared.writeUInt16LE(0x21, 8); // 1980-01-01
+    shared.writeUInt32LE(crc32(data), 10);
+    shared.writeUInt32LE(data.length, 14);
+    shared.writeUInt32LE(data.length, 18);
+    shared.writeUInt16LE(entryName.length, 22);
+    const central = Buffer.alloc(14);
+    central.writeUInt32LE(0o10_0755 * 65_536, 6); // the mode, read on Unix only
+    central.writeUInt32LE(offset, 10);
+    const file = Buffer.concat([Buffer.from('PK\u0003\u0004'), shared, entryName, data]);
+    files.push(file);
+    directory.push(Buffer.from('PK\u0001\u0002\u0014\u0003'), shared, central, entryName);
+    offset += file.length;
+  }
+  const end = Buffer.alloc(18);
+  end.writeUInt16LE(files.length, 4);
+  end.writeUInt16LE(files.length, 6);
+  end.writeUInt32LE(Buffer.concat(directory).length, 8);
+  end.writeUInt32LE(offset, 12);
+  const archive = path.join(dir, `${name}.zip`);
+  writeFileSync(
+    archive,
+    Buffer.concat([...files, ...directory, Buffer.from('PK\u0005\u0006'), end]),
+  );
+  return archive;
+}
 
 interface Options {
   version?: string;
@@ -229,6 +288,34 @@ test('downloads the build for each supported runner', () => {
   }
 });
 
+test('installs the Windows build with its proof times', { skip: !hasPwsh }, () => {
+  const archive = zip('windows', { '.blood-proof-mtimes': ticks(proofTime), ...windowsStore });
+  const result = install({ version: '0.0.23', os: 'Windows', arch: 'X64', archive });
+  assert.equal(result.status, 0, result.stdout);
+  assert.match(result.curl[0] ?? '', /\/blood-0\.0\.23-windows-x86_64\.zip$/);
+  assert.match(result.gh[0] ?? '', /\/blood-0\.0\.23-windows-x86_64\.zip --repo anomalyco\/blood$/);
+  const installed = path.join(result.toolCache, 'blood', '0.0.23', 'x64');
+  assert.equal(result.path, `win:${installed}/bin\n`);
+  assert.equal(result.output, `version=0.0.23\npath=win:${installed}/bin\n`);
+  assert.equal(statSync(path.join(installed, proof)).mtimeMs, proofTime.getTime());
+  assert.deepEqual(result.blood, ['0.0.23 --version']);
+});
+
+for (const [what, entries] of [
+  ['a path outside its folder', { ...windowsStore, '../outside': 'outside' }],
+  ['a proof without a time', { '.blood-proof-mtimes': '', ...windowsStore }],
+] as const) {
+  test(`installs nothing from a Windows archive with ${what}`, { skip: !hasPwsh }, () => {
+    const archive = zip(what.replaceAll(' ', '-'), entries);
+    const result = install({ version: '0.0.23', os: 'Windows', arch: 'X64', archive });
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /::error::Could not unpack blood-0\.0\.23-windows-x86_64\.zip/);
+    assert.equal(existsSync(path.join(result.toolCache, 'blood', '0.0.23')), false);
+    assert.deepEqual(strays(result.toolCache), []);
+    assert.deepEqual(result.blood, []);
+  });
+}
+
 test('prefers workspace.blood to package.blood, as Blood does', () => {
   const result = install({
     files: {
@@ -288,7 +375,7 @@ for (const version of ['latest', '0.0', '^0.0.19', '0.0.19-rc.1', '00.0.19']) {
 }
 
 for (const [os, arch] of [
-  ['Windows', 'X64'],
+  ['Windows', 'ARM64'],
   ['macOS', 'X64'],
 ] as const) {
   test(`fails on ${os} ${arch}, which Blood has no build for`, () => {

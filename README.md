@@ -6,12 +6,12 @@ Installs the [Blood](https://github.com/anomalyco/blood) compiler, checked again
 - name: Setup Blood
   uses: marcalexiei/setup-blood@main
   with:
-    version: 0.0.19 # defaults to the `toolchain` pin in workspace.blood or package.blood
+    version: 0.0.23 # defaults to the `toolchain` pin in workspace.blood or package.blood
 ```
 
 Pin the action to a full commit SHA: the examples are re-pinned to each release.
 
-- Runs on Linux x64 and arm64 and macOS arm64, the platforms Blood publishes builds for.
+- Runs on Linux x64 and arm64, macOS arm64 and Windows x64, the platforms Blood publishes builds for. Windows needs Blood 0.0.21 or later, and Blood calls it experimental.
 - `version` must be exact: Blood promises no compatibility before 1.0.
 - The archive must match the release attestation (`gh release verify-asset`) and hold only files and folders.
 - The compiler is not cached with `actions/cache`, whose restored copy would skip the check.
