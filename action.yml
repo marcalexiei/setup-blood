@@ -1,5 +1,8 @@
-name: Setup Blood
+name: Setup Blood compiler
 description: 'Installs the Blood compiler, checked against the signed attestation of its GitHub release.'
+branding:
+  icon: droplet
+  color: red
 
 inputs:
   version:
