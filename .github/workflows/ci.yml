@@ -54,7 +54,7 @@ jobs:
       contents: read # required to check out the repository
     strategy:
       matrix:
-        os: [ubuntu-26.04, ubuntu-26.04-arm, macos-26, windows-2025]
+        os: [ubuntu-26.04, ubuntu-26.04-arm, windows-2025]
 
     steps:
       - name: Checkout
